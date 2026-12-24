@@ -71,6 +71,9 @@ const toast=(s)=>{toastEl.textContent=s;toastEl.style.opacity=1;clearTimeout(toa
 await RAPIER.init();
 const scene=new THREE.Scene(); scene.background=new THREE.Color(0x596b7d); scene.fog=new THREE.FogExp2(0x8798a8,.0085);
 const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,420);
+// Camera follows its own smoothed target instead of raw physics positions.
+const cameraFollowTarget=new THREE.Vector3();
+let cameraFollowReady=false;
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'}); renderer.setPixelRatio(Math.min(devicePixelRatio,1.35)); renderer.setSize(innerWidth,innerHeight); renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap; renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.12; document.body.appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xdceaff,0x52616e,1.15));
 const sun=new THREE.DirectionalLight(0xd9e8ff,2.7); sun.position.set(-35,55,25); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); sun.shadow.camera.left=-75;sun.shadow.camera.right=75;sun.shadow.camera.top=75;sun.shadow.camera.bottom=-75;sun.shadow.bias=-.00025;scene.add(sun);
@@ -573,7 +576,25 @@ function frame(){
    }
  }
  if(elapsed-lastNetSend>.075){lastNetSend=elapsed;sendState();if(isRoomHost)broadcastRoster();updateLeaderboard()}
- const camDist=8+radius*1.4;const target=new THREE.Vector3(p.x,p.y+.4,p.z);const desired=new THREE.Vector3(p.x+Math.sin(yaw)*camDist*Math.cos(pitch),p.y+3.1+camDist*Math.sin(pitch),p.z+Math.cos(yaw)*camDist*Math.cos(pitch));camera.position.lerp(desired,1-Math.pow(.001,dt));camera.lookAt(target);
+ const camDist=8+radius*1.4;
+ const target=new THREE.Vector3(p.x,p.y+.4,p.z);
+ const desired=new THREE.Vector3(
+   p.x+Math.sin(yaw)*camDist*Math.cos(pitch),
+   p.y+3.1+camDist*Math.sin(pitch),
+   p.z+Math.cos(yaw)*camDist*Math.cos(pitch)
+ );
+ if(!cameraFollowReady){
+   camera.position.copy(desired);
+   cameraFollowTarget.copy(target);
+   cameraFollowReady=true;
+ }else{
+   // Smooth camera position and look target independently from Rapier's fixed-step motion.
+   const cameraAlpha=1-Math.exp(-7.5*dt);
+   const targetAlpha=1-Math.exp(-10.5*dt);
+   camera.position.lerp(desired,cameraAlpha);
+   cameraFollowTarget.lerp(target,targetAlpha);
+ }
+ camera.lookAt(cameraFollowTarget);
  foregroundSnowAccumulator+=dt;
  if(foregroundSnowAccumulator>=1/30){
  const particleDt=foregroundSnowAccumulator;foregroundSnowAccumulator=0;
