@@ -71,9 +71,9 @@ const toast=(s)=>{toastEl.textContent=s;toastEl.style.opacity=1;clearTimeout(toa
 await RAPIER.init();
 const scene=new THREE.Scene(); scene.background=new THREE.Color(0x596b7d); scene.fog=new THREE.FogExp2(0x8798a8,.0085);
 const camera=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,420);
-const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'}); renderer.setPixelRatio(Math.min(devicePixelRatio,1.7)); renderer.setSize(innerWidth,innerHeight); renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap; renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.12; document.body.appendChild(renderer.domElement);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'}); renderer.setPixelRatio(Math.min(devicePixelRatio,1.35)); renderer.setSize(innerWidth,innerHeight); renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap; renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.12; document.body.appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xdceaff,0x52616e,1.15));
-const sun=new THREE.DirectionalLight(0xd9e8ff,2.7); sun.position.set(-35,55,25); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048); sun.shadow.camera.left=-75;sun.shadow.camera.right=75;sun.shadow.camera.top=75;sun.shadow.camera.bottom=-75;sun.shadow.bias=-.00025;scene.add(sun);
+const sun=new THREE.DirectionalLight(0xd9e8ff,2.7); sun.position.set(-35,55,25); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); sun.shadow.camera.left=-75;sun.shadow.camera.right=75;sun.shadow.camera.top=75;sun.shadow.camera.bottom=-75;sun.shadow.bias=-.00025;scene.add(sun);
 const fillLight=new THREE.DirectionalLight(0x8eb8d6,.55);fillLight.position.set(35,18,-45);scene.add(fillLight);
 const physics=new RAPIER.World({x:0,y:-9.81,z:0}); physics.timestep=1/60; const events=new RAPIER.EventQueue(true);
 const FIXED_DT=1/60; let physicsAccumulator=0;
@@ -183,10 +183,14 @@ function makeLightning(){
   if(stormAudio){setTimeout(()=>{try{const ctx=stormAudio;if(ctx.state!=='running')return;const n=Math.floor(ctx.sampleRate*1.6),buf=ctx.createBuffer(1,n,ctx.sampleRate),data=buf.getChannelData(0);for(let i=0;i<n;i++){const fade=Math.pow(1-i/n,2);data[i]=(Math.random()*2-1)*fade}const noise=ctx.createBufferSource();noise.buffer=buf;const filter=ctx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=170;const gain=ctx.createGain();gain.gain.setValueAtTime(.0001,ctx.currentTime);gain.gain.exponentialRampToValueAtTime(.22,ctx.currentTime+.08);gain.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+1.6);noise.connect(filter).connect(gain).connect(ctx.destination);noise.start()}catch(e){}},650+Math.random()*650)}
 }
 addEventListener('pointerdown',()=>{if(!stormAudio){try{stormAudio=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}},{once:true});
+let stormParticleAccumulator=0;
 function updateStorm(dt,now){
   if(now>nextStormAt){makeLightning();nextStormAt=now+9000+Math.random()*16000}
   if(now<stormFlashUntil){stormFlash.intensity=7;scene.background.set(0xc8d7e5);sun.intensity=4.8}
   else{stormFlash.intensity=0;scene.background.set(0x596b7d);sun.intensity=2.7;if(stormBolt&&stormBolt.material.opacity>0){stormBolt.material.opacity=0;scene.remove(stormBolt)}}
+  stormParticleAccumulator+=dt;
+  if(stormParticleAccumulator<1/30)return;
+  const particleDt=stormParticleAccumulator;stormParticleAccumulator=0;
   const a=stormSnowGeo.attributes.position;
   for(let i=0;i<stormSnowCount;i++){const j=i*3;stormSnowPositions[j+1]-=stormSnowSpeeds[i]*dt;stormSnowPositions[j]+=9*dt;if(stormSnowPositions[j+1]<0){const ang=Math.random()*Math.PI*2,r=155+Math.random()*45;stormSnowPositions[j]=Math.cos(ang)*r;stormSnowPositions[j+1]=35+Math.random()*12;stormSnowPositions[j+2]=Math.sin(ang)*r}}
   a.needsUpdate=true;
@@ -427,8 +431,8 @@ function shedSnow(){
  for(let i=0;i<count;i++){const g=new THREE.Mesh(new THREE.SphereGeometry(.07+rand()*.12,7,6),mat(0xffffff));g.position.set(p.x+(rand()-.5)*1.5,p.y+(rand()-.5)*1.5,p.z+(rand()-.5)*1.5);scene.add(g);particles.push({mesh:g,life:.65,v:new THREE.Vector3((rand()-.5)*5,rand()*4,(rand()-.5)*5)})}
  resetBall();toast('Impact! Your snowball shed its snow.');}
 const particles=[];
-const snowCount=2400,snowPositions=new Float32Array(snowCount*3),snowSpeeds=new Float32Array(snowCount);
-for(let i=0;i<snowCount;i++){snowPositions[i*3]=(rand()-.5)*115;snowPositions[i*3+1]=rand()*42;snowPositions[i*3+2]=(rand()-.5)*115;snowSpeeds[i]=1.2+rand()*2.2}
+const snowCount=2400,snowPositions=new Float32Array(snowCount*3),snowSpeeds=new Float32Array(snowCount),snowPhases=new Float32Array(snowCount);
+for(let i=0;i<snowCount;i++){snowPositions[i*3]=(rand()-.5)*115;snowPositions[i*3+1]=rand()*42;snowPositions[i*3+2]=(rand()-.5)*115;snowSpeeds[i]=1.2+rand()*2.2;snowPhases[i]=rand()*Math.PI*2}
 const snowGeometry=new THREE.BufferGeometry();snowGeometry.setAttribute('position',new THREE.BufferAttribute(snowPositions,3));
 const snowPoints=new THREE.Points(snowGeometry,new THREE.PointsMaterial({color:0xffffff,size:.12,transparent:true,opacity:.72,depthWrite:false,sizeAttenuation:true}));scene.add(snowPoints);
 const keys={};addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase()))e.preventDefault();if(e.key.toLowerCase()==='r')resetBall()});
@@ -454,7 +458,7 @@ renderer.domElement.addEventListener('pointerup',()=>drag=false);
 renderer.domElement.addEventListener('pointermove',e=>{if(!drag)return;yaw-=(e.clientX-lastX)*.004;pitch=THREE.MathUtils.clamp(pitch+(e.clientY-lastY)*.003,-.05,.75);lastX=e.clientX;lastY=e.clientY});
 let lastPos=new THREE.Vector3(spawnX,radius+.03,spawnZ),elapsed=0,collisionCooldown=0;
 const rollUp=new THREE.Vector3(0,1,0),rollAxis=new THREE.Vector3(),rollDelta=new THREE.Quaternion();
-const clock=new THREE.Clock();
+const clock=new THREE.Clock();let foregroundSnowAccumulator=0;
 statusEl.textContent='RAPIER PHYSICS ONLINE · SNOWBOUND MULTIPLAYER';
 function frame(){
  requestAnimationFrame(frame);const dt=Math.min(clock.getDelta(),.05);elapsed+=dt;collisionCooldown=Math.max(0,collisionCooldown-dt);
@@ -570,9 +574,13 @@ function frame(){
  }
  if(elapsed-lastNetSend>.075){lastNetSend=elapsed;sendState();if(isRoomHost)broadcastRoster();updateLeaderboard()}
  const camDist=8+radius*1.4;const target=new THREE.Vector3(p.x,p.y+.4,p.z);const desired=new THREE.Vector3(p.x+Math.sin(yaw)*camDist*Math.cos(pitch),p.y+3.1+camDist*Math.sin(pitch),p.z+Math.cos(yaw)*camDist*Math.cos(pitch));camera.position.lerp(desired,1-Math.pow(.001,dt));camera.lookAt(target);
+ foregroundSnowAccumulator+=dt;
+ if(foregroundSnowAccumulator>=1/30){
+ const particleDt=foregroundSnowAccumulator;foregroundSnowAccumulator=0;
  const snowAttr=snowGeometry.attributes.position;
- for(let i=0;i<snowCount;i++){const j=i*3;snowPositions[j+1]-=snowSpeeds[i]*dt;snowPositions[j]+=Math.sin(elapsed*.7+i)*.0018;if(snowPositions[j+1]<0){snowPositions[j+1]=35+rand()*8;snowPositions[j]=p.x+(rand()-.5)*95;snowPositions[j+2]=p.z+(rand()-.5)*95}}
+ for(let i=0;i<snowCount;i++){const j=i*3;snowPositions[j+1]-=snowSpeeds[i]*particleDt;snowPositions[j]+=Math.sin(elapsed*.7+snowPhases[i])*.0018;if(snowPositions[j+1]<0){snowPositions[j+1]=35+rand()*8;snowPositions[j]=p.x+(rand()-.5)*95;snowPositions[j+2]=p.z+(rand()-.5)*95}}
  snowAttr.needsUpdate=true;snowPoints.position.set(p.x,0,p.z);
+ }
  for(let i=particles.length-1;i>=0;i--){const q=particles[i];q.life-=dt;q.v.y-=9*dt;q.mesh.position.addScaledVector(q.v,dt);if(q.life<=0){scene.remove(q.mesh);q.mesh.geometry.dispose();particles.splice(i,1)}}
  renderer.render(scene,camera);
 }
