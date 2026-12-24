@@ -415,20 +415,13 @@ function updateLeaderboard(){
  leaderboardEl.innerHTML=rows.slice(0,5).map((r,i)=>`${i+1}. ${String(r.name).replace(/[<>&"]/g,'')} — ${Number(r.radius).toFixed(2)}`).join('<br>')||'Waiting for players…';
 }
 function setRadius(r){
- const nextRadius=r;
- // Resize the collider by the same tiny growth amount each update.
- // Keep its bottom at the same world height so growth doesn't create a sudden hop.
- const p=playerBody.translation();
- const bottom=p.y-colliderRadius;
- radius=nextRadius;
- if(Math.abs(radius-colliderRadius)>0.00001){
-   colliderRadius=radius;
-   playerCollider.setShape(new RAPIER.Ball(colliderRadius));
-   playerBody.setTranslation({x:p.x,y:bottom+colliderRadius,z:p.z},false);
- }
- syncBall();sizeEl.textContent=radius.toFixed(2);growthEl.style.width=((radius-.45)/(3.4-.45)*100)+'%'
+ // radius is the gameplay target. The collider and visible mesh catch up
+ // smoothly in the animation loop instead of resizing the rigid body abruptly.
+ radius=r;
+ sizeEl.textContent=radius.toFixed(2);
+ growthEl.style.width=((radius-.45)/(3.4-.45)*100)+'%';
 }
-function resetBall(){growth=0;setRadius(.45);const p=playerBody.translation();playerBody.setTranslation({x:p.x,y:terrainHeight(p.x,p.z)+radius+.06,z:p.z},true);playerBody.setLinvel({x:0,y:0,z:0},true);playerBody.setAngvel({x:0,y:0,z:0},true)}
+function resetBall(){growth=0;setRadius(.45);colliderRadius=.45;visualRadius=.45;playerCollider.setShape(new RAPIER.Ball(colliderRadius));const p=playerBody.translation();playerBody.setTranslation({x:p.x,y:terrainHeight(p.x,p.z)+colliderRadius+.06,z:p.z},true);playerBody.setLinvel({x:0,y:0,z:0},true);playerBody.setAngvel({x:0,y:0,z:0},true);syncBall()}
 function shedSnow(){
  const p=playerBody.translation();const count=34;
  for(let i=0;i<count;i++){const g=new THREE.Mesh(new THREE.SphereGeometry(.07+rand()*.12,7,6),mat(0xffffff));g.position.set(p.x+(rand()-.5)*1.5,p.y+(rand()-.5)*1.5,p.z+(rand()-.5)*1.5);scene.add(g);particles.push({mesh:g,life:.65,v:new THREE.Vector3((rand()-.5)*5,rand()*4,(rand()-.5)*5)})}
@@ -487,9 +480,15 @@ function frame(){
   // Small contact safety correction: prevent numerical tunnelling into the
   // uneven triangle mesh while allowing jumps/bounces and natural suspension.
   const groundY=terrainHeight(p.x,p.z);
-  const minimumCenterY=groundY+radius-0.025;
-  if(p.y<minimumCenterY){
-    playerBody.setTranslation({x:p.x,y:minimumCenterY,z:p.z},true);
+  // Use the collider's CURRENT smoothed radius, not the target gameplay radius.
+  // Using `radius` here made the safety correction lift the body ahead of its
+  // growing collider, which looked like a hop/float during growth.
+  const minimumCenterY=groundY+colliderRadius-0.012;
+  const penetration=minimumCenterY-p.y;
+  // Correct only meaningful penetration; avoid continuously snapping the body
+  // to the analytic surface while Rapier is resolving triangle-mesh contacts.
+  if(penetration>0.045){
+    playerBody.setTranslation({x:p.x,y:minimumCenterY,z:p.z},false);
     const v=playerBody.linvel();
     if(v.y<0) playerBody.setLinvel({x:v.x,y:0,z:v.z},true);
     p=playerBody.translation();
@@ -504,9 +503,21 @@ function frame(){
     toast('You returned to the valley!');
   }
   const pos=new THREE.Vector3(p.x,p.y,p.z);
- // Ease the rendered mesh toward the gameplay radius so growth is visibly continuous.
- visualRadius=THREE.MathUtils.damp(visualRadius,radius,5.5,dt);
- ballMesh.position.set(p.x,p.y+(visualRadius-radius),p.z);ballMesh.scale.setScalar(visualRadius);
+ // Smoothly grow the physics collider in small steps. Preserve its bottom
+ // position while resizing so the ball does not hop or jitter as it grows.
+ const nextColliderRadius=THREE.MathUtils.damp(colliderRadius,radius,3.2,dt);
+ if(Math.abs(nextColliderRadius-colliderRadius)>0.00035){
+   const bottomY=p.y-colliderRadius;
+   colliderRadius=nextColliderRadius;
+   playerCollider.setShape(new RAPIER.Ball(colliderRadius));
+   playerBody.setTranslation({x:p.x,y:bottomY+colliderRadius,z:p.z},false);
+   p=playerBody.translation();
+ }
+ // The rendered snowball follows the same smooth growth curve, independently
+ // of frame-rate, and stays seated around the physics collider's centre.
+ visualRadius=THREE.MathUtils.damp(visualRadius,radius,3.2,dt);
+ ballMesh.position.set(p.x,p.y+(visualRadius-colliderRadius),p.z);
+ ballMesh.scale.setScalar(visualRadius);
  const dx=pos.x-lastPos.x,dz=pos.z-lastPos.z;
  const horizontalDistance=Math.hypot(dx,dz);
  const distance=pos.distanceTo(lastPos);
