@@ -209,7 +209,7 @@ const ASSET={
 };
 const loadedTreeAssets=[];
 const treePlaceholders=[];
-let loadedRockAsset=null;
+let loadedRockAsset=null; const rockPlaceholders=[];
 function prepareModel(model){model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;if(o.material){o.material.side=THREE.FrontSide}}});return model;}
 function loadModel(url,onReady,label){gltfLoader.load(url,g=>{const m=prepareModel(g.scene);onReady(m);statusEl.textContent=label+' LOADED';},undefined,e=>{console.warn(label+' asset unavailable:',e);});}
 function installTreeModel(entry){
@@ -233,14 +233,42 @@ function addTree(x,z,h=5){
  const canopy=physics.createCollider(RAPIER.ColliderDesc.ball(h*.34).setTranslation(0,h*.72,0).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),body);canopy.userData={kind:'tree'};
  obstacleColliders.push(trunkCol,canopy);
 }
+function installRockModel(entry){
+ if(!loadedRockAsset)return;
+ if(entry.model)scene.remove(entry.model);
+ const model=loadedRockAsset.clone(true);
+ model.updateMatrixWorld(true);
+ const box=new THREE.Box3().setFromObject(model);
+ const size=box.getSize(new THREE.Vector3());
+ const maxDimension=Math.max(size.x,size.y,size.z,.001);
+ // Match the existing procedural boulder footprint while retaining the GLB proportions.
+ const targetWidth=entry.size*2.4;
+ const scale=targetWidth/maxDimension;
+ model.scale.setScalar(scale);
+ model.updateMatrixWorld(true);
+ const scaledBox=new THREE.Box3().setFromObject(model);
+ model.position.set(entry.x,-scaledBox.min.y,entry.z);
+ model.rotation.y=entry.rotation;
+ scene.add(model);
+ entry.model=model;
+ entry.fallback.visible=false;
+}
 function addRock(x,z,s=1){
- const fallback=new THREE.Mesh(new THREE.DodecahedronGeometry(s,1),rockMat);fallback.position.set(x,s*.65,z);fallback.scale.set(1.2,.8,1);fallback.castShadow=true;fallback.receiveShadow=true;scene.add(fallback);
- if(loadedRockAsset){const model=loadedRockAsset.clone(true);const box=new THREE.Box3().setFromObject(model);const h=Math.max(.01,box.max.y-box.min.y);model.scale.setScalar((s*1.6)/h);model.position.set(x,-box.min.y*model.scale.y,z);scene.add(model);fallback.visible=false;}
+ const fallback=new THREE.Mesh(new THREE.DodecahedronGeometry(s,1),rockMat);
+ fallback.position.set(x,s*.65,z);fallback.scale.set(1.2,.8,1);
+ fallback.castShadow=true;fallback.receiveShadow=true;scene.add(fallback);
+ const entry={x,z,size:s,rotation:rand()*Math.PI*2,fallback,model:null};
+ rockPlaceholders.push(entry);
+ if(loadedRockAsset)installRockModel(entry);
  const body=physics.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x,s*.65,z));
- const col=physics.createCollider(RAPIER.ColliderDesc.ball(s*.9).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),body);col.userData={kind:'rock'};obstacleColliders.push(col);
+ const col=physics.createCollider(RAPIER.ColliderDesc.ball(s*.9).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),body);
+ col.userData={kind:'rock'};obstacleColliders.push(col);
 }
 loadModel(ASSET.tree,m=>{loadedTreeAssets[0]=m;treePlaceholders.forEach(e=>installTreeModel(e))},'SNOW TREE');
-// No separate rock model is in the supplied asset folder; keep the local procedural boulders.
+loadModel('./assets/trees/snowy-boulder-v1-lod0.glb',m=>{
+ loadedRockAsset=m;
+ rockPlaceholders.forEach(e=>installRockModel(e));
+},'SNOW BOULDER');
 // Dense, irregular single-species snowy forest with a central playable clearing and lake approach.
 let seed=937;const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
 for(let i=0;i<760;i++){
