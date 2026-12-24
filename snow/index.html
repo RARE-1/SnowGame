@@ -93,7 +93,7 @@ const trailRidgeMat=new THREE.MeshStandardMaterial({color:0xf4f8fb,roughness:1,t
 const trailGeometry=new THREE.CircleGeometry(1,24);
 const trailMarks=[];let trailDistance=0;
 // Match the rotated ground mesh's actual height field (its local Y maps to world -Z).
-function terrainHeight(x,z){return Math.sin(x*.035)*.16+Math.cos(z*.027)*.13+Math.sin((x-z)*.018)*.11;}
+function terrainHeight(x,z){return Math.sin(x*.026)*.62+Math.cos(z*.021)*.48+Math.sin((x-z)*.014)*.34+Math.sin(x*.075+z*.052)*.16+Math.cos(z*.09-x*.04)*.12;}
 function addSnowTrail(x,z,dirX,dirZ,r){
  const angle=Math.atan2(-dirX,-dirZ);
  const y=terrainHeight(x,z)+.035;
@@ -120,12 +120,35 @@ const snowMat=new THREE.MeshStandardMaterial({color:0xffffff,map:snowTexture,rou
 const iceMat=new THREE.MeshPhysicalMaterial({color:0x9bbdce,roughness:.18,metalness:.08,clearcoat:.85,clearcoatRoughness:.12});
 const barkMat=mat(0x493e38), leafMat=mat(0x203b39), rockMat=mat(0x53616a);
 const WORLD_HALF=150, WORLD_LIMIT=142;
-const groundGeo=new THREE.PlaneGeometry(WORLD_HALF*2,WORLD_HALF*2,180,180);const gp=groundGeo.attributes.position;
-for(let i=0;i<gp.count;i++){const x=gp.getX(i),y=gp.getY(i);gp.setZ(i,Math.sin(x*.035)*.16+Math.cos(y*.027)*.13+Math.sin((x+y)*.018)*.11)}groundGeo.computeVertexNormals();
+const groundGeo=new THREE.PlaneGeometry(WORLD_HALF*2,WORLD_HALF*2,260,260);const gp=groundGeo.attributes.position;
+for(let i=0;i<gp.count;i++){const x=gp.getX(i),localY=gp.getY(i),z=-localY;gp.setZ(i,terrainHeight(x,z))}groundGeo.computeVertexNormals();
 const ground=new THREE.Mesh(groundGeo,snowMat);ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
 const groundBody=physics.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-physics.createCollider(RAPIER.ColliderDesc.cuboid(WORLD_HALF,.2,WORLD_HALF).setTranslation(0,-.22,0).setFriction(1),groundBody);
-// Invisible high walls keep snowballs inside the snowy valley.
+// Match the visual snow mesh with a Rapier heightfield. The old flat box
+// collider sat below the raised parts of the terrain, allowing the ball to sink.
+const TERRAIN_SEGMENTS=260;
+const terrainHeights=new Float32Array((TERRAIN_SEGMENTS+1)*(TERRAIN_SEGMENTS+1));
+for(let row=0;row<=TERRAIN_SEGMENTS;row++){
+ for(let col=0;col<=TERRAIN_SEGMENTS;col++){
+  const x=-WORLD_HALF+(col/TERRAIN_SEGMENTS)*(WORLD_HALF*2);
+  const z=WORLD_HALF-(row/TERRAIN_SEGMENTS)*(WORLD_HALF*2);
+  terrainHeights[row*(TERRAIN_SEGMENTS+1)+col]=terrainHeight(x,z)/2;
+ }
+}
+// Build a triangle-mesh collider directly from the exact rendered ground vertices.
+ // This guarantees the visual snow surface and Rapier collision surface share
+ // identical heights, coordinates and triangle layout.
+ const terrainVertices=new Float32Array(gp.count*3);
+ for(let i=0;i<gp.count;i++){
+  terrainVertices[i*3]=gp.getX(i);
+  terrainVertices[i*3+1]=gp.getZ(i);
+  terrainVertices[i*3+2]=-gp.getY(i);
+ }
+ const terrainIndices=groundGeo.index.array;
+ const terrainColliderDesc=RAPIER.ColliderDesc.trimesh(terrainVertices,terrainIndices)
+  .setFriction(1);
+ physics.createCollider(terrainColliderDesc,groundBody);
+ // Invisible high walls keep snowballs inside the snowy valley.
 const boundaryBody=physics.createRigidBody(RAPIER.RigidBodyDesc.fixed());
 const wallHeight=18, wallThickness=2, wallSpan=WORLD_LIMIT+wallThickness;
 physics.createCollider(RAPIER.ColliderDesc.cuboid(wallThickness,wallHeight,wallSpan).setTranslation(-WORLD_LIMIT,wallHeight,0).setFriction(1),boundaryBody);
@@ -174,8 +197,7 @@ const gltfLoader=new GLTFLoader().setKTX2Loader(ktx2Loader).setMeshoptDecoder(Me
 // CC0 photoreal environment models from tevy.dev. These are streamed directly;
 // if a remote asset is unavailable, the procedural fallback remains visible.
 const ASSET={
- pine:'./assets/trees/snow-pine.glb',
- spruce:'./assets/trees/snowTree.glb',
+ tree:'./assets/trees/snowTree.glb',
  mountain:'./assets/trees/winter-mountain-with-snowy-trees.glb'
 };
 const loadedTreeAssets=[];
@@ -197,7 +219,7 @@ function addTree(x,z,h=5){
  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.42,h*.48,9),barkMat);trunk.position.y=h*.24;trunk.castShadow=true;placeholder.add(trunk);
  for(let i=0;i<3;i++){const cone=new THREE.Mesh(new THREE.ConeGeometry(h*(.28-i*.045),h*.48,12),leafMat);cone.position.y=h*(.48+i*.19);cone.castShadow=true;placeholder.add(cone)}
  scene.add(placeholder);
- const entry={x,z,height:h,rotation:rand()*Math.PI*2,assetIndex:rand()<.52?0:1,placeholder,model:null};
+ const entry={x,z,height:h,rotation:rand()*Math.PI*2,assetIndex:0,placeholder,model:null};
  treePlaceholders.push(entry);installTreeModel(entry);
  const body=physics.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x,0,z));
  const trunkCol=physics.createCollider(RAPIER.ColliderDesc.cylinder(h*.24,.42).setTranslation(0,h*.24,0).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),body);trunkCol.userData={kind:'tree'};
@@ -210,32 +232,32 @@ function addRock(x,z,s=1){
  const body=physics.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x,s*.65,z));
  const col=physics.createCollider(RAPIER.ColliderDesc.ball(s*.9).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),body);col.userData={kind:'rock'};obstacleColliders.push(col);
 }
-loadModel(ASSET.pine,m=>{loadedTreeAssets[0]=m;treePlaceholders.forEach(e=>{if(e.assetIndex===0)installTreeModel(e)})},'PINE TREE');
-loadModel(ASSET.spruce,m=>{loadedTreeAssets[1]=m;treePlaceholders.forEach(e=>{if(e.assetIndex===1)installTreeModel(e)})},'SPRUCE TREE');
+loadModel(ASSET.tree,m=>{loadedTreeAssets[0]=m;treePlaceholders.forEach(e=>installTreeModel(e))},'SNOW TREE');
 // No separate rock model is in the supplied asset folder; keep the local procedural boulders.
-// Dense, irregular forest wall with a playable central village clearing and lake approach.
+// Dense, irregular single-species snowy forest with a central playable clearing and lake approach.
 let seed=937;const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
-for(let i=0;i<330;i++){
- let x=(rand()-.5)*132,z=(rand()-.5)*132;
+for(let i=0;i<760;i++){
+ let x=(rand()-.5)*166,z=(rand()-.5)*166;
  const center=Math.hypot(x,z),lake=Math.hypot(x-19,z+12);
- if(center<15||lake<14)continue;
+ if(center<17||lake<15)continue;
  // Keep a winding open corridor through the forest for snowball movement.
  const path=Math.abs(x-(Math.sin(z*.035)*11));
- if(path<5&&Math.abs(z)<58)continue;
- if(rand()<.84)addTree(x,z,5+rand()*5.2);else addRock(x,z,.8+rand()*1.5);
+ if(path<6.5&&Math.abs(z)<66)continue;
+ if(rand()<.91)addTree(x,z,6+rand()*7.2);else addRock(x,z,1+rand()*1.8);
 }
 // Real alpine peaks form the distant skyline; repeated with varied yaw and scale.
 loadModel(ASSET.mountain,model=>{
  const sourceBox=new THREE.Box3().setFromObject(model);
  const sourceSize=sourceBox.getSize(new THREE.Vector3());
  const sourceHeight=Math.max(sourceSize.x,sourceSize.y,sourceSize.z,1);
- for(let i=0;i<8;i++){
-  const a=i/8*Math.PI*2,peak=model.clone(true);
-  const targetSize=48+rand()*24;
+ for(let i=0;i<22;i++){
+  const a=i/22*Math.PI*2+(rand()-.5)*.16,peak=model.clone(true);
+  const targetSize=68+rand()*42;
   peak.scale.setScalar(targetSize/sourceHeight);
   peak.rotation.y=rand()*Math.PI*2;
   const placedBox=new THREE.Box3().setFromObject(peak);
-  peak.position.set(Math.cos(a)*158,-placedBox.min.y,Math.sin(a)*158);
+  const ringRadius=157+rand()*25;
+  peak.position.set(Math.cos(a)*ringRadius,-placedBox.min.y,Math.sin(a)*ringRadius);
   scene.add(peak);
  }
 },'LOCAL MOUNTAIN ASSET');
@@ -287,7 +309,7 @@ const spawnSeed=[...myId].reduce((n,ch)=>((n*31)+ch.charCodeAt(0))>>>0,7);
 const spawnAngle=(spawnSeed%100000)/100000*Math.PI*2;
 const spawnDistance=4.5+(spawnSeed%2500)/1000;
 const spawnX=Math.cos(spawnAngle)*spawnDistance, spawnZ=Math.sin(spawnAngle)*spawnDistance;
-playerBody.setTranslation({x:spawnX,y:radius+.03,z:spawnZ},true);
+playerBody.setTranslation({x:spawnX,y:terrainHeight(spawnX,spawnZ)+radius+.06,z:spawnZ},true);
 let playerName='Player '+myId.slice(-4);
 const MAX_RADIUS=3.4;
 function setRoomState(s){roomStateEl.textContent=s}
@@ -406,7 +428,7 @@ function setRadius(r){
  }
  syncBall();sizeEl.textContent=radius.toFixed(2);growthEl.style.width=((radius-.45)/(3.4-.45)*100)+'%'
 }
-function resetBall(){growth=0;setRadius(.45);const p=playerBody.translation();playerBody.setTranslation({x:p.x,y:radius+.03,z:p.z},true);playerBody.setLinvel({x:0,y:0,z:0},true);playerBody.setAngvel({x:0,y:0,z:0},true)}
+function resetBall(){growth=0;setRadius(.45);const p=playerBody.translation();playerBody.setTranslation({x:p.x,y:terrainHeight(p.x,p.z)+radius+.06,z:p.z},true);playerBody.setLinvel({x:0,y:0,z:0},true);playerBody.setAngvel({x:0,y:0,z:0},true)}
 function shedSnow(){
  const p=playerBody.translation();const count=34;
  for(let i=0;i<count;i++){const g=new THREE.Mesh(new THREE.SphereGeometry(.07+rand()*.12,7,6),mat(0xffffff));g.position.set(p.x+(rand()-.5)*1.5,p.y+(rand()-.5)*1.5,p.z+(rand()-.5)*1.5);scene.add(g);particles.push({mesh:g,life:.65,v:new THREE.Vector3((rand()-.5)*5,rand()*4,(rand()-.5)*5)})}
@@ -462,9 +484,19 @@ function frame(){
    physicsAccumulator-=FIXED_DT;
  }
  let p=playerBody.translation();
+  // Small contact safety correction: prevent numerical tunnelling into the
+  // uneven triangle mesh while allowing jumps/bounces and natural suspension.
+  const groundY=terrainHeight(p.x,p.z);
+  const minimumCenterY=groundY+radius-0.025;
+  if(p.y<minimumCenterY){
+    playerBody.setTranslation({x:p.x,y:minimumCenterY,z:p.z},true);
+    const v=playerBody.linvel();
+    if(v.y<0) playerBody.setLinvel({x:v.x,y:0,z:v.z},true);
+    p=playerBody.translation();
+  }
   // Safety net: recover if a physics glitch or edge case ever drops the player below the world.
   if(p.y < -6 || Math.abs(p.x)>WORLD_LIMIT+8 || Math.abs(p.z)>WORLD_LIMIT+8){
-    playerBody.setTranslation({x:spawnX,y:radius+.08,z:spawnZ},true);
+    playerBody.setTranslation({x:spawnX,y:terrainHeight(spawnX,spawnZ)+radius+.08,z:spawnZ},true);
     playerBody.setLinvel({x:0,y:0,z:0},true);
     playerBody.setAngvel({x:0,y:0,z:0},true);
     spawnProtectionUntil=performance.now()+2500;
