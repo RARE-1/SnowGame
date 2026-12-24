@@ -421,6 +421,30 @@ function handlePacket(data,fromId){
 function clearMultiplayerTimers(){
  if(peerOpenTimer){clearTimeout(peerOpenTimer);peerOpenTimer=null;}
  if(joinTimer){clearTimeout(joinTimer);joinTimer=null;}
+ if(joinRetryTimer){clearTimeout(joinRetryTimer);joinRetryTimer=null;}
+}
+let joinRetryTimer=null, joinRetryCount=0, activeJoinConnect=null, joinFailureInProgress=false;
+const MAX_JOIN_RETRIES=2;
+function handleJoinFailure(message){
+ if(isRoomHost){setRoomState(message);return;}
+ if(joinFailureInProgress)return;
+ joinFailureInProgress=true;
+ if(joinTimer){clearTimeout(joinTimer);joinTimer=null;}
+ if(hostConn){try{hostConn.close();}catch(e){} hostConn=null;}
+ if(joinRetryCount<MAX_JOIN_RETRIES && activeJoinConnect){
+   joinRetryCount++;
+   setRoomState(message+' Retrying ('+joinRetryCount+'/'+MAX_JOIN_RETRIES+')…');
+   if(peer){try{peer.destroy();}catch(e){} peer=null;}
+   if(peerOpenTimer){clearTimeout(peerOpenTimer);peerOpenTimer=null;}
+   joinRetryTimer=setTimeout(()=>{
+     joinRetryTimer=null;
+     joinFailureInProgress=false;
+     startPeer(activeJoinConnect);
+   },1200*joinRetryCount);
+ }else{
+   setRoomState(message+' Automatic retries exhausted. Press Join to try again.');
+   if(peer&&peer.disconnected){try{peer.destroy();}catch(e){} peer=null;}
+ }
 }
 function setupConnection(conn){
  connections.set(conn.peer,conn);
@@ -429,15 +453,16 @@ function setupConnection(conn){
    connections.delete(conn.peer);
    removeRemote(conn.peer);
    if(hostConn===conn){
-     clearMultiplayerTimers();
      hostConn=null;
-     setRoomState('Room host disconnected.');
+     if(!joinFailureInProgress){
+       clearMultiplayerTimers();
+       setRoomState('Room host disconnected. Press Join to reconnect.');
+     }
    }
  });
  conn.on('error',err=>{
    if(hostConn===conn){
-     clearMultiplayerTimers();
-     setRoomState('Connection failed: '+(err&&err.type?err.type:'network error')+'. Try joining again.');
+     handleJoinFailure('Connection failed: '+(err&&err.type?err.type:'network error')+'.');
    }
  });
  conn.on('open',()=>{
@@ -463,16 +488,15 @@ function startPeer(onReady){
    peer=new Peer(undefined,{debug:0});
  }catch(err){
    peer=null;
-   setRoomState('Could not start multiplayer. Please refresh and try again.');
+   if(!isRoomHost)handleJoinFailure('Could not start multiplayer.');
+   else setRoomState('Could not start multiplayer. Please refresh and try again.');
    return;
  }
  const activePeer=peer;
  peerOpenTimer=setTimeout(()=>{
    if(peer===activePeer&&!activePeer.open){
-     setRoomState('Multiplayer server is taking too long. Check your connection and try again.');
-     try{activePeer.destroy();}catch(e){}
-     peer=null;
-     clearMultiplayerTimers();
+     if(!isRoomHost){handleJoinFailure('Multiplayer server timed out.');}
+     else{setRoomState('Multiplayer server is taking too long. Check your connection and try again.');try{activePeer.destroy();}catch(e){}peer=null;clearMultiplayerTimers();}
    }
  },15000);
  activePeer.on('open',id=>{
@@ -494,14 +518,17 @@ function startPeer(onReady){
    const type=err&&err.type?err.type:'network';
    if(type==='peer-unavailable'){
      if(joinTimer){clearTimeout(joinTimer);joinTimer=null;}
+     joinFailureInProgress=true;
      if(hostConn){try{hostConn.close();}catch(e){} hostConn=null;}
      setRoomState('Room not found or host is offline. Check the room code and try again.');
    }else{
-     setRoomState('Multiplayer connection issue: '+type+'. Try again.');
+     if(!isRoomHost)handleJoinFailure('Multiplayer connection issue: '+type+'.');
+     else setRoomState('Multiplayer connection issue: '+type+'. Try again.');
    }
  });
  activePeer.on('disconnected',()=>{
-   if(peer===activePeer)setRoomState('Multiplayer server disconnected. Check your internet connection.');
+   if(peer===activePeer&&!isRoomHost)handleJoinFailure('Multiplayer server disconnected.');
+   else if(peer===activePeer)setRoomState('Multiplayer server disconnected. Check your internet connection.');
  });
 }
 createRoomBtn.addEventListener('click',()=>{
@@ -518,8 +545,11 @@ function joinRoomByCode(joinId){
  const targetId=String(joinId||'').trim();
  if(!targetId){setRoomState('Enter a room code or open a valid invite link.');return;}
  isRoomHost=false;
+ joinRetryCount=0;joinFailureInProgress=false;activeJoinConnect=null;
+ if(joinRetryTimer){clearTimeout(joinRetryTimer);joinRetryTimer=null;}
  const connectToHost=()=>{
    if(!peer||!peer.open)return;
+   joinFailureInProgress=false;
    if(hostConn){try{hostConn.close();}catch(e){} hostConn=null;}
    if(joinTimer){clearTimeout(joinTimer);joinTimer=null;}
    setRoomState('Contacting room host…');
@@ -529,18 +559,17 @@ function joinRoomByCode(joinId){
      const pendingConn=hostConn;
      joinTimer=setTimeout(()=>{
        if(hostConn===pendingConn&&!pendingConn.open){
-         try{pendingConn.close();}catch(e){}
-         hostConn=null;
-         setRoomState('Could not reach that room within 20 seconds. Make sure the host is still in the game, then try again.');
+         handleJoinFailure('Could not reach that room within 15 seconds.');
        }
-     },20000);
+     },15000);
    }catch(err){
-     setRoomState('Could not start the room connection. Check the code and try again.');
+     handleJoinFailure('Could not start the room connection.');
    }
  };
+ activeJoinConnect=connectToHost;
  if(peer){
    if(peer.open){connectToHost();return;}
-   setRoomState('Multiplayer is still connecting. Please wait a moment.');
+   setRoomState('Multiplayer is still connecting…');
    return;
  }
  startPeer(connectToHost);
